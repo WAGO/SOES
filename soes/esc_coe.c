@@ -639,6 +639,19 @@ static void SDO_upload_complete_access (void)
       return;
    }
 
+   const _objd *objd = SDOobjects[nidx].objdesc;
+   if (subindex == 1U)
+   {
+      uint8_t const currentSi0Value = (objd->data != NULL)
+                                      ? *(uint8_t const *)objd->data
+                                      : (uint8_t)objd->value;
+      if (currentSi0Value == 0U)
+      {
+         set_state_idle (0, index, subindex, ABORT_NOSUBINDEX);
+         return;
+      }
+   }
+
    uint8_t MBXout = ESC_claimbuffer ();
    if (MBXout == 0)
    {
@@ -648,8 +661,6 @@ static void SDO_upload_complete_access (void)
       set_state_idle (0, index, subindex, 0);
       return;
    }
-
-   const _objd *objd = SDOobjects[nidx].objdesc;
 
    /* loop through the subindexes to get the total size */
    uint32_t size = complete_access_subindex_loop(nidx, nsub, NULL, UPLOAD, 0);
@@ -995,12 +1006,23 @@ static void SDO_download_complete_access (void)
 
    const _objd *objd = SDOobjects[nidx].objdesc;
 
+   bool const isArrayCompleteAccessFromSi1 =
+      (subindex == 1U) && (SDOobjects[nidx].objtype == OTYPE_ARRAY);
+
    uint32_t size;
-   if (   (subindex == 0U) && (SDOobjects[nidx].objtype == OTYPE_ARRAY) && (SDOobjects[nidx].maxsub > 0U)
+   if (isArrayCompleteAccessFromSi1)
+   {
+      uint8_t const currentSi0Value = (objd->data != NULL)
+                                     ? *(uint8_t const *)objd->data
+                                     : (uint8_t)objd->value;
+      size = BITS2BYTES((uint32_t)currentSi0Value * (uint32_t)(objd + 1U)->bitlength);
+   }
+   else if (   (subindex == 0U) && (SDOobjects[nidx].objtype == OTYPE_ARRAY) && (SDOobjects[nidx].maxsub > 0U)
        && (WRITE_ACCESS(objd->flags, (ESCvar.ALstatus & 0x0FU))) && (((uint8_t*)mbxdata)[0] <= SDOobjects[nidx].maxsub))
    {
       // Number of subindexes are overwritten for an array object. This has to be considered for size calculation
-      size = ((uint8_t*)mbxdata)[0] * BITS2BYTES((objd + 1U)->bitlength);
+      // Include the 16-bit SI0 representation and packed array element data.
+      size = BITS2BYTES(16U + ((uint32_t)((uint8_t*)mbxdata)[0] * (uint32_t)(objd + 1U)->bitlength));
    }
    else
    {
@@ -1012,6 +1034,12 @@ static void SDO_download_complete_access (void)
    if (bytes != size)
    {
       set_state_idle (0, index, subindex, ABORT_TYPEMISMATCH);
+      return;
+   }
+
+   if (isArrayCompleteAccessFromSi1 && (size == 0U))
+   {
+      set_state_idle (0, index, subindex, ABORT_NOSUBINDEX);
       return;
    }
 
